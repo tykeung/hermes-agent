@@ -2288,6 +2288,32 @@ class HermesCLI:
             return "--"
         return f"{round(getattr(bucket, 'usage_pct', 0.0))}%"
 
+    @staticmethod
+    def _format_limit_reset_marker(bucket: Any, label: str) -> str:
+        """Return compact absolute reset info for status-bar quota buckets."""
+        if not bucket or getattr(bucket, "limit", 0) <= 0:
+            return ""
+        try:
+            remaining = getattr(bucket, "remaining_seconds_now")
+            remaining_seconds = remaining() if callable(remaining) else remaining
+        except Exception:
+            try:
+                captured_at = float(getattr(bucket, "captured_at", 0.0) or 0.0)
+                reset_seconds = float(getattr(bucket, "reset_seconds", 0.0) or 0.0)
+                remaining_seconds = max(0.0, captured_at + reset_seconds - time.time())
+            except Exception:
+                return ""
+        try:
+            remaining_seconds = max(0.0, float(remaining_seconds))
+        except (TypeError, ValueError):
+            return ""
+        reset_at = datetime.fromtimestamp(time.time() + remaining_seconds)
+        if label == "5h":
+            return reset_at.strftime("%I:%M%p").lstrip("0")
+        if label == "W":
+            return reset_at.strftime("%a")
+        return ""
+
     def _status_bar_rate_limit_parts(self, snapshot: Dict[str, Any], *, visual: bool = False) -> list[str]:
         """Return compact 5h/week token quota labels for the status bar."""
         parts: list[str] = []
@@ -2296,10 +2322,12 @@ class HermesCLI:
             if not bucket or getattr(bucket, "limit", 0) <= 0:
                 continue
             pct = self._format_limit_percent(bucket)
+            reset_marker = self._format_limit_reset_marker(bucket, label)
+            reset_suffix = f"@{reset_marker}" if reset_marker else ""
             if visual:
-                parts.append(f"{label}{self._build_limit_bar(bucket, width=4)}{pct}")
+                parts.append(f"{label}{self._build_limit_bar(bucket, width=4)}{pct}{reset_suffix}")
             else:
-                parts.append(f"{label} {pct}")
+                parts.append(f"{label} {pct}{reset_suffix}")
         return parts
 
     @staticmethod
@@ -2632,11 +2660,14 @@ class HermesCLI:
                             if not bucket or getattr(bucket, "limit", 0) <= 0:
                                 continue
                             limit_style = self._status_bar_limit_style(bucket)
+                            reset_marker = self._format_limit_reset_marker(bucket, label)
+                            reset_suffix = f"@{reset_marker}" if reset_marker else ""
                             frags.extend([
                                 ("class:status-bar-dim", " │ "),
                                 ("class:status-bar-dim", f"{label}"),
                                 (limit_style, self._build_limit_bar(bucket, width=4)),
                                 (limit_style, self._format_limit_percent(bucket)),
+                                ("class:status-bar-dim", reset_suffix),
                             ])
                     frags.extend([
                         ("class:status-bar-dim", " │ "),

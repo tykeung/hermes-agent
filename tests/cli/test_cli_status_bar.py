@@ -82,10 +82,13 @@ class TestCLIStatusBar:
         assert "15m" in text
 
     def test_build_status_bar_text_shows_5h_and_week_token_limits(self):
+        fixed_now = 1_700_000_000.0
+        five_hour_reset = datetime.fromtimestamp(fixed_now + 3600).strftime("%I:%M%p").lstrip("0")
+        weekly_reset_day = datetime.fromtimestamp(fixed_now + 3 * 86400).strftime("%a")
         rate_limit_state = SimpleNamespace(
             has_data=True,
-            tokens_5h=SimpleNamespace(limit=1_000_000, remaining=600_000, usage_pct=40.0),
-            tokens_week=SimpleNamespace(limit=10_000_000, remaining=2_000_000, usage_pct=80.0),
+            tokens_5h=SimpleNamespace(limit=1_000_000, remaining=600_000, usage_pct=40.0, remaining_seconds_now=3600),
+            tokens_week=SimpleNamespace(limit=10_000_000, remaining=2_000_000, usage_pct=80.0, remaining_seconds_now=3 * 86400),
         )
         cli_obj = _attach_agent(
             _make_cli(),
@@ -98,12 +101,15 @@ class TestCLIStatusBar:
             rate_limit_state=rate_limit_state,
         )
 
-        text = cli_obj._build_status_bar_text(width=140)
+        with patch("cli.time.time", return_value=fixed_now):
+            text = cli_obj._build_status_bar_text(width=160)
 
         assert "5h[" in text
         assert "40%" in text
+        assert f"@{five_hour_reset}" in text
         assert "W[" in text
         assert "80%" in text
+        assert f"@{weekly_reset_day}" in text
 
     def test_input_height_counts_wide_characters_using_cell_width(self):
         cli_obj = _make_cli()
@@ -406,6 +412,41 @@ class TestStatusBarWidthSource:
             cli_obj._get_status_bar_fragments()
 
         mock_shutil.assert_not_called()
+
+    def test_fragments_include_rate_limit_reset_markers(self):
+        """Styled status-bar fragments show 5h reset time and weekly reset day."""
+        fixed_now = 1_700_000_000.0
+        five_hour_reset = datetime.fromtimestamp(fixed_now + 7200).strftime("%I:%M%p").lstrip("0")
+        weekly_reset_day = datetime.fromtimestamp(fixed_now + 5 * 86400).strftime("%a")
+        rate_limit_state = SimpleNamespace(
+            has_data=True,
+            tokens_5h=SimpleNamespace(limit=100, remaining=75, usage_pct=25.0, remaining_seconds_now=7200),
+            tokens_week=SimpleNamespace(limit=100, remaining=10, usage_pct=90.0, remaining_seconds_now=5 * 86400),
+        )
+        cli_obj = _attach_agent(
+            _make_cli(),
+            prompt_tokens=100_000,
+            completion_tokens=5_000,
+            total_tokens=105_000,
+            api_calls=20,
+            context_tokens=100_000,
+            context_length=200_000,
+            rate_limit_state=rate_limit_state,
+        )
+        cli_obj._status_bar_visible = True
+
+        mock_app = MagicMock()
+        mock_app.output.get_size.return_value = MagicMock(columns=180)
+
+        with patch("prompt_toolkit.application.get_app", return_value=mock_app), \
+             patch("cli.time.time", return_value=fixed_now):
+            frags = cli_obj._get_status_bar_fragments()
+
+        total_text = "".join(text for _, text in frags)
+        assert f"5h[" in total_text
+        assert f"@{five_hour_reset}" in total_text
+        assert f"W[" in total_text
+        assert f"@{weekly_reset_day}" in total_text
 
     def test_fragments_fall_back_to_shutil_when_no_app(self):
         """Outside a TUI context (no running app), shutil must be used as fallback."""

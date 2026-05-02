@@ -143,6 +143,7 @@ Reasoning content is stored in `assistant_msg["reasoning"]`.
 - **Skin engine** (`hermes_cli/skin_engine.py`) — data-driven CLI theming; initialized from `display.skin` config key at startup; skins customize banner colors, spinner faces/verbs/wings, tool prefix, response box, branding text
 - `process_command()` is a method on `HermesCLI` — dispatches on canonical command name resolved via `resolve_command()` from the central registry
 - Skill slash commands: `agent/skill_commands.py` scans `~/.hermes/skills/`, injects as **user message** (not system prompt) to preserve prompt caching
+- Classic prompt_toolkit status-bar rate-limit HUD is built in `HermesCLI._status_bar_rate_limit_parts()` / `_get_status_bar_fragments()`; Codex 5h buckets show absolute reset time (`@8:05PM`) and weekly buckets show reset weekday (`@Tue`).
 
 ### Slash Command Registry (`hermes_cli/commands.py`)
 
