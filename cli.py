@@ -2308,10 +2308,11 @@ class HermesCLI:
         except (TypeError, ValueError):
             return ""
         reset_at = datetime.fromtimestamp(time.time() + remaining_seconds)
+        time_label = reset_at.strftime("%I:%M%p").lstrip("0")
         if label == "5h":
-            return reset_at.strftime("%I:%M%p").lstrip("0")
+            return time_label
         if label == "W":
-            return reset_at.strftime("%a")
+            return f"{reset_at.strftime('%a')} {time_label}"
         return ""
 
     def _status_bar_rate_limit_parts(self, snapshot: Dict[str, Any], *, visual: bool = False) -> list[str]:
@@ -2323,7 +2324,7 @@ class HermesCLI:
                 continue
             pct = self._format_limit_percent(bucket)
             reset_marker = self._format_limit_reset_marker(bucket, label)
-            reset_suffix = f"@{reset_marker}" if reset_marker else ""
+            reset_suffix = f" {reset_marker}" if reset_marker else ""
             if visual:
                 parts.append(f"{label}{self._build_limit_bar(bucket, width=4)}{pct}{reset_suffix}")
             else:
@@ -2661,7 +2662,7 @@ class HermesCLI:
                                 continue
                             limit_style = self._status_bar_limit_style(bucket)
                             reset_marker = self._format_limit_reset_marker(bucket, label)
-                            reset_suffix = f"@{reset_marker}" if reset_marker else ""
+                            reset_suffix = f" {reset_marker}" if reset_marker else ""
                             frags.extend([
                                 ("class:status-bar-dim", " │ "),
                                 ("class:status-bar-dim", f"{label}"),

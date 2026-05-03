@@ -84,7 +84,8 @@ class TestCLIStatusBar:
     def test_build_status_bar_text_shows_5h_and_week_token_limits(self):
         fixed_now = 1_700_000_000.0
         five_hour_reset = datetime.fromtimestamp(fixed_now + 3600).strftime("%I:%M%p").lstrip("0")
-        weekly_reset_day = datetime.fromtimestamp(fixed_now + 3 * 86400).strftime("%a")
+        weekly_reset_at = datetime.fromtimestamp(fixed_now + 3 * 86400)
+        weekly_reset = f"{weekly_reset_at.strftime('%a')} {weekly_reset_at.strftime('%I:%M%p').lstrip('0')}"
         rate_limit_state = SimpleNamespace(
             has_data=True,
             tokens_5h=SimpleNamespace(limit=1_000_000, remaining=600_000, usage_pct=40.0, remaining_seconds_now=3600),
@@ -106,10 +107,10 @@ class TestCLIStatusBar:
 
         assert "5h[" in text
         assert "40%" in text
-        assert f"@{five_hour_reset}" in text
+        assert f" {five_hour_reset}" in text
         assert "W[" in text
         assert "80%" in text
-        assert f"@{weekly_reset_day}" in text
+        assert f" {weekly_reset}" in text
 
     def test_input_height_counts_wide_characters_using_cell_width(self):
         cli_obj = _make_cli()
@@ -414,10 +415,11 @@ class TestStatusBarWidthSource:
         mock_shutil.assert_not_called()
 
     def test_fragments_include_rate_limit_reset_markers(self):
-        """Styled status-bar fragments show 5h reset time and weekly reset day."""
+        """Styled status-bar fragments show 5h reset time and weekly reset day/time."""
         fixed_now = 1_700_000_000.0
         five_hour_reset = datetime.fromtimestamp(fixed_now + 7200).strftime("%I:%M%p").lstrip("0")
-        weekly_reset_day = datetime.fromtimestamp(fixed_now + 5 * 86400).strftime("%a")
+        weekly_reset_at = datetime.fromtimestamp(fixed_now + 5 * 86400)
+        weekly_reset = f"{weekly_reset_at.strftime('%a')} {weekly_reset_at.strftime('%I:%M%p').lstrip('0')}"
         rate_limit_state = SimpleNamespace(
             has_data=True,
             tokens_5h=SimpleNamespace(limit=100, remaining=75, usage_pct=25.0, remaining_seconds_now=7200),
@@ -444,9 +446,9 @@ class TestStatusBarWidthSource:
 
         total_text = "".join(text for _, text in frags)
         assert f"5h[" in total_text
-        assert f"@{five_hour_reset}" in total_text
+        assert f" {five_hour_reset}" in total_text
         assert f"W[" in total_text
-        assert f"@{weekly_reset_day}" in total_text
+        assert f" {weekly_reset}" in total_text
 
     def test_fragments_fall_back_to_shutil_when_no_app(self):
         """Outside a TUI context (no running app), shutil must be used as fallback."""
