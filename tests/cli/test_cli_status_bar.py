@@ -83,9 +83,16 @@ class TestCLIStatusBar:
 
     def test_build_status_bar_text_shows_5h_and_week_token_limits(self):
         fixed_now = 1_700_000_000.0
-        five_hour_reset = datetime.fromtimestamp(fixed_now + 3600).strftime("%I:%M%p").lstrip("0")
+        five_hour_reset_at = datetime.fromtimestamp(fixed_now + 3600)
+        five_hour_reset = (
+            f"{five_hour_reset_at.strftime('%b %d').replace(' 0', ' ')} "
+            f"{five_hour_reset_at.strftime('%I:%M%p').lstrip('0')}"
+        )
         weekly_reset_at = datetime.fromtimestamp(fixed_now + 3 * 86400)
-        weekly_reset = f"{weekly_reset_at.strftime('%a')} {weekly_reset_at.strftime('%I:%M%p').lstrip('0')}"
+        weekly_reset = (
+            f"{weekly_reset_at.strftime('%a')} {weekly_reset_at.strftime('%b %d').replace(' 0', ' ')} "
+            f"{weekly_reset_at.strftime('%I:%M%p').lstrip('0')}"
+        )
         rate_limit_state = SimpleNamespace(
             has_data=True,
             tokens_5h=SimpleNamespace(limit=1_000_000, remaining=600_000, usage_pct=40.0, remaining_seconds_now=3600),
@@ -415,11 +422,18 @@ class TestStatusBarWidthSource:
         mock_shutil.assert_not_called()
 
     def test_fragments_include_rate_limit_reset_markers(self):
-        """Styled status-bar fragments show 5h reset time and weekly reset day/time."""
+        """Styled status-bar fragments show reset date/time for 5h and weekly buckets."""
         fixed_now = 1_700_000_000.0
-        five_hour_reset = datetime.fromtimestamp(fixed_now + 7200).strftime("%I:%M%p").lstrip("0")
+        five_hour_reset_at = datetime.fromtimestamp(fixed_now + 7200)
+        five_hour_reset = (
+            f"{five_hour_reset_at.strftime('%b %d').replace(' 0', ' ')} "
+            f"{five_hour_reset_at.strftime('%I:%M%p').lstrip('0')}"
+        )
         weekly_reset_at = datetime.fromtimestamp(fixed_now + 5 * 86400)
-        weekly_reset = f"{weekly_reset_at.strftime('%a')} {weekly_reset_at.strftime('%I:%M%p').lstrip('0')}"
+        weekly_reset = (
+            f"{weekly_reset_at.strftime('%a')} {weekly_reset_at.strftime('%b %d').replace(' 0', ' ')} "
+            f"{weekly_reset_at.strftime('%I:%M%p').lstrip('0')}"
+        )
         rate_limit_state = SimpleNamespace(
             has_data=True,
             tokens_5h=SimpleNamespace(limit=100, remaining=75, usage_pct=25.0, remaining_seconds_now=7200),

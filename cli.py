@@ -2309,10 +2309,11 @@ class HermesCLI:
             return ""
         reset_at = datetime.fromtimestamp(time.time() + remaining_seconds)
         time_label = reset_at.strftime("%I:%M%p").lstrip("0")
+        date_label = reset_at.strftime("%b %d").replace(" 0", " ")
         if label == "5h":
-            return time_label
+            return f"{date_label} {time_label}"
         if label == "W":
-            return f"{reset_at.strftime('%a')} {time_label}"
+            return f"{reset_at.strftime('%a')} {date_label} {time_label}"
         return ""
 
     def _status_bar_rate_limit_parts(self, snapshot: Dict[str, Any], *, visual: bool = False) -> list[str]:
