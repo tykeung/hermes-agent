@@ -267,6 +267,7 @@ The dashboard has an `/automation` tab (`web/src/pages/AutomationPage.tsx`) for 
 - Optional `workdir` controls the subprocess working directory; validate it exists before spawning.
 - Metadata is persisted in profile-aware `get_hermes_home() / "automation_tasks.json"` and logs go under `get_hermes_home() / "logs" / "automation"`.
 - Process handles are in-memory only, so after dashboard restart old tasks are visible but not live-tracked. Keep this behavior explicit unless adding a real process supervisor.
+- `/automation` also includes project-specific task boards via `web/src/components/TaskBoardsPanel.tsx`. Backend board/card endpoints live under `/api/task-boards`; state is profile-aware JSON at `get_hermes_home() / "dashboard_task_boards.json"`. Supported card statuses are `triage`, `todo`, `ready`, `in_progress`, `blocked`, `review`, `completed`, and `archived`; assignees are `hermes`, `sub_agent`, `tyler`, and `unassigned`.
 - The Automation page also uses cron endpoints for scheduled jobs; keep precise scheduling controls on `/cron`.
 - A dashboard-wide `Fix This` control (`web/src/components/DashboardIssueFixPanel.tsx`, mounted from `App.tsx`) is visible on every tab. It posts user notes, current route, selected text, and recent console warnings/errors to `POST /api/dashboard/issue-fix`, which wraps the report in a structured Hermes repair prompt and starts an automation task in `PROJECT_ROOT`.
 

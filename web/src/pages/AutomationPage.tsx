@@ -6,6 +6,7 @@ import { api, type AutomationTask, type CronJob } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TaskBoardsPanel } from "@/components/TaskBoardsPanel";
 import { Toast } from "@/components/Toast";
 import { useToast } from "@/hooks/useToast";
 
@@ -197,6 +198,8 @@ export default function AutomationPage() {
           </div>
         </CardContent>
       </Card>
+
+      <TaskBoardsPanel showToast={showToast} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.8fr)]">
         <Card>

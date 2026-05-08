@@ -619,6 +619,11 @@ _ACTION_PROCS: Dict[str, subprocess.Popen] = {}
 _AUTOMATION_TASKS_FILE: Path = get_hermes_home() / "automation_tasks.json"
 _AUTOMATION_LOG_DIR: Path = get_hermes_home() / "logs" / "automation"
 _AUTOMATION_PROCS: Dict[str, subprocess.Popen] = {}
+_TASK_BOARDS_FILE: Path = get_hermes_home() / "dashboard_task_boards.json"
+_TASK_STATUSES: frozenset[str] = frozenset({
+    "triage", "todo", "ready", "in_progress", "blocked", "review", "completed", "archived"
+})
+_TASK_ASSIGNEES: frozenset[str] = frozenset({"hermes", "sub_agent", "tyler", "unassigned"})
 
 
 def _spawn_hermes_action(subcommand: List[str], name: str) -> subprocess.Popen:
@@ -2061,6 +2066,108 @@ class DashboardIssueFixCreate(BaseModel):
     console_events: List[DashboardIssueConsoleEvent] = Field(default_factory=list)
 
 
+class TaskBoardCreate(BaseModel):
+    name: str
+    description: str = ""
+
+
+class DashboardTaskCreate(BaseModel):
+    board_id: str
+    title: str
+    description: str = ""
+    status: str = "triage"
+    assignee: str = "unassigned"
+    priority: str = "normal"
+
+
+class DashboardTaskUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[str] = None
+    assignee: Optional[str] = None
+    priority: Optional[str] = None
+    archived: Optional[bool] = None
+
+
+def _utc_now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _normalize_task_status(status: str) -> str:
+    value = status.strip().lower().replace("-", "_").replace(" ", "_")
+    if value not in _TASK_STATUSES:
+        raise ValueError(f"unsupported status: {status}")
+    return value
+
+
+def _normalize_task_assignee(assignee: str) -> str:
+    value = assignee.strip().lower().replace("-", "_").replace(" ", "_")
+    if value not in _TASK_ASSIGNEES:
+        raise ValueError(f"unsupported assignee: {assignee}")
+    return value
+
+
+def _default_task_board_state() -> Dict[str, Any]:
+    now = _utc_now_iso()
+    return {
+        "boards": [
+            {
+                "id": "board_default",
+                "name": "Hermes Mission Control",
+                "description": "Default project task board.",
+                "created_at": now,
+                "updated_at": now,
+            }
+        ],
+        "tasks": [],
+    }
+
+
+def _read_task_board_state() -> Dict[str, Any]:
+    if not _TASK_BOARDS_FILE.exists():
+        return _default_task_board_state()
+    try:
+        raw = json.loads(_TASK_BOARDS_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        _log.exception("Failed to read dashboard task boards")
+        return _default_task_board_state()
+    if not isinstance(raw, dict):
+        return _default_task_board_state()
+    boards = raw.get("boards") if isinstance(raw.get("boards"), list) else []
+    tasks = raw.get("tasks") if isinstance(raw.get("tasks"), list) else []
+    if not boards:
+        default_state = _default_task_board_state()
+        default_state["tasks"] = tasks
+        return default_state
+    return {"boards": boards, "tasks": tasks}
+
+
+def _write_task_board_state(state: Dict[str, Any]) -> None:
+    _TASK_BOARDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _TASK_BOARDS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    tmp.replace(_TASK_BOARDS_FILE)
+
+
+def _task_board_with_counts(board: Dict[str, Any], tasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    active_count = sum(
+        1
+        for task in tasks
+        if task.get("board_id") == board.get("id")
+        and not task.get("archived")
+        and task.get("status") != "archived"
+    )
+    return {**board, "task_count": active_count}
+
+
+def _touch_board(state: Dict[str, Any], board_id: str) -> None:
+    now = _utc_now_iso()
+    for board in state["boards"]:
+        if board.get("id") == board_id:
+            board["updated_at"] = now
+            return
+
+
 def _read_automation_tasks() -> List[Dict[str, Any]]:
     if not _AUTOMATION_TASKS_FILE.exists():
         return []
@@ -2216,6 +2323,139 @@ def _spawn_automation_task(body: AutomationTaskCreate) -> Dict[str, Any]:
     tasks.insert(0, task)
     _write_automation_tasks(tasks[:100])
     return task
+
+
+@app.get("/api/task-boards")
+async def list_task_boards():
+    state = _read_task_board_state()
+    return [_task_board_with_counts(board, state["tasks"]) for board in state["boards"]]
+
+
+@app.post("/api/task-boards")
+async def create_task_board(body: TaskBoardCreate):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="board name is required")
+    state = _read_task_board_state()
+    if any(board.get("name", "").lower() == name.lower() for board in state["boards"]):
+        raise HTTPException(status_code=409, detail="board already exists")
+    now = _utc_now_iso()
+    board = {
+        "id": f"board_{uuid.uuid4().hex[:10]}",
+        "name": name,
+        "description": body.description.strip(),
+        "created_at": now,
+        "updated_at": now,
+    }
+    state["boards"].insert(0, board)
+    _write_task_board_state(state)
+    return {**board, "task_count": 0}
+
+
+@app.delete("/api/task-boards/{board_id}")
+async def delete_task_board(board_id: str):
+    state = _read_task_board_state()
+    if not any(board.get("id") == board_id for board in state["boards"]):
+        raise HTTPException(status_code=404, detail="board not found")
+    if len(state["boards"]) <= 1:
+        raise HTTPException(status_code=400, detail="cannot delete the last board")
+    state["boards"] = [board for board in state["boards"] if board.get("id") != board_id]
+    state["tasks"] = [task for task in state["tasks"] if task.get("board_id") != board_id]
+    _write_task_board_state(state)
+    return {"ok": True}
+
+
+@app.get("/api/task-boards/{board_id}/tasks")
+async def list_task_board_tasks(board_id: str, include_archived: bool = False):
+    state = _read_task_board_state()
+    if not any(board.get("id") == board_id for board in state["boards"]):
+        raise HTTPException(status_code=404, detail="board not found")
+    tasks = [task for task in state["tasks"] if task.get("board_id") == board_id]
+    if not include_archived:
+        tasks = [
+            task
+            for task in tasks
+            if not task.get("archived") and task.get("status") != "archived"
+        ]
+    return sorted(tasks, key=lambda task: str(task.get("updated_at", "")), reverse=True)
+
+
+@app.post("/api/task-boards/tasks")
+async def create_task_board_task(body: DashboardTaskCreate):
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="task title is required")
+    try:
+        status = _normalize_task_status(body.status)
+        assignee = _normalize_task_assignee(body.assignee)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    state = _read_task_board_state()
+    if not any(board.get("id") == body.board_id for board in state["boards"]):
+        raise HTTPException(status_code=404, detail="board not found")
+    now = _utc_now_iso()
+    task = {
+        "id": f"task_{uuid.uuid4().hex[:10]}",
+        "board_id": body.board_id,
+        "title": title,
+        "description": body.description.strip(),
+        "status": status,
+        "assignee": assignee,
+        "priority": (body.priority.strip().lower() or "normal"),
+        "archived": False,
+        "created_at": now,
+        "updated_at": now,
+    }
+    state["tasks"].insert(0, task)
+    _touch_board(state, body.board_id)
+    _write_task_board_state(state)
+    return task
+
+
+@app.patch("/api/task-boards/tasks/{task_id}")
+async def update_task_board_task(task_id: str, body: DashboardTaskUpdate):
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="no updates supplied")
+    try:
+        if updates.get("status") is not None:
+            updates["status"] = _normalize_task_status(str(updates["status"]))
+        if updates.get("assignee") is not None:
+            updates["assignee"] = _normalize_task_assignee(str(updates["assignee"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updates.get("title") is not None:
+        updates["title"] = str(updates["title"]).strip()
+        if not updates["title"]:
+            raise HTTPException(status_code=400, detail="task title is required")
+    if updates.get("description") is not None:
+        updates["description"] = str(updates["description"]).strip()
+    if updates.get("priority") is not None:
+        updates["priority"] = str(updates["priority"]).strip().lower() or "normal"
+    if updates.get("archived") is not None:
+        updates["archived"] = bool(updates["archived"])
+    state = _read_task_board_state()
+    now = _utc_now_iso()
+    for task in state["tasks"]:
+        if task.get("id") == task_id:
+            task.update(updates)
+            task["updated_at"] = now
+            _touch_board(state, str(task.get("board_id", "")))
+            _write_task_board_state(state)
+            return task
+    raise HTTPException(status_code=404, detail="task not found")
+
+
+@app.delete("/api/task-boards/tasks/{task_id}")
+async def delete_task_board_task(task_id: str):
+    state = _read_task_board_state()
+    task = next((item for item in state["tasks"] if item.get("id") == task_id), None)
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    state["tasks"] = [item for item in state["tasks"] if item.get("id") != task_id]
+    _touch_board(state, str(task.get("board_id", "")))
+    _write_task_board_state(state)
+    return {"ok": True}
 
 
 @app.post("/api/dashboard/issue-fix")

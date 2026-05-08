@@ -222,6 +222,71 @@ class TestWebServerEndpoints:
         resp = self.client.post("/api/automation/tasks", json={"prompt": "   "})
         assert resp.status_code == 400
 
+    def test_task_boards_crud_flow(self, monkeypatch, tmp_path):
+        import hermes_cli.web_server as web_server
+
+        monkeypatch.setattr(web_server, "_TASK_BOARDS_FILE", tmp_path / "task_boards.json")
+
+        list_resp = self.client.get("/api/task-boards")
+        assert list_resp.status_code == 200
+        default_board = list_resp.json()[0]
+        assert default_board["name"] == "Hermes Mission Control"
+        assert default_board["task_count"] == 0
+
+        board_resp = self.client.post(
+            "/api/task-boards",
+            json={"name": "News app", "description": "Investor tool project"},
+        )
+        assert board_resp.status_code == 200
+        board = board_resp.json()
+        assert board["name"] == "News app"
+
+        task_resp = self.client.post(
+            "/api/task-boards/tasks",
+            json={
+                "board_id": board["id"],
+                "title": "Ship task board",
+                "status": "ready",
+                "assignee": "hermes",
+                "priority": "high",
+            },
+        )
+        assert task_resp.status_code == 200
+        task = task_resp.json()
+        assert task["status"] == "ready"
+        assert task["assignee"] == "hermes"
+
+        tasks_resp = self.client.get(f"/api/task-boards/{board['id']}/tasks")
+        assert tasks_resp.status_code == 200
+        assert tasks_resp.json()[0]["title"] == "Ship task board"
+
+        update_resp = self.client.patch(
+            f"/api/task-boards/tasks/{task['id']}",
+            json={"status": "in_progress", "assignee": "sub_agent"},
+        )
+        assert update_resp.status_code == 200
+        assert update_resp.json()["status"] == "in_progress"
+        assert update_resp.json()["assignee"] == "sub_agent"
+
+        delete_resp = self.client.delete(f"/api/task-boards/tasks/{task['id']}")
+        assert delete_resp.status_code == 200
+        assert delete_resp.json()["ok"] is True
+
+        board_delete_resp = self.client.delete(f"/api/task-boards/{board['id']}")
+        assert board_delete_resp.status_code == 200
+        assert board_delete_resp.json()["ok"] is True
+
+    def test_task_board_rejects_invalid_status(self, monkeypatch, tmp_path):
+        import hermes_cli.web_server as web_server
+
+        monkeypatch.setattr(web_server, "_TASK_BOARDS_FILE", tmp_path / "task_boards.json")
+        board = self.client.get("/api/task-boards").json()[0]
+        resp = self.client.post(
+            "/api/task-boards/tasks",
+            json={"board_id": board["id"], "title": "Bad status", "status": "waiting"},
+        )
+        assert resp.status_code == 400
+
     def test_get_status_filters_unconfigured_gateway_platforms(self, monkeypatch):
         import gateway.config as gateway_config
         import hermes_cli.web_server as web_server

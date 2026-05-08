@@ -202,6 +202,35 @@ export const api = {
       `/api/actions/${encodeURIComponent(name)}/status?lines=${lines}`,
     ),
 
+  // Dashboard task boards
+  getTaskBoards: () => fetchJSON<TaskBoard[]>("/api/task-boards"),
+  createTaskBoard: (board: { name: string; description?: string }) =>
+    fetchJSON<TaskBoard>("/api/task-boards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(board),
+    }),
+  deleteTaskBoard: (boardId: string) =>
+    fetchJSON<{ ok: boolean }>(`/api/task-boards/${encodeURIComponent(boardId)}`, { method: "DELETE" }),
+  getTaskBoardTasks: (boardId: string, includeArchived = false) =>
+    fetchJSON<DashboardTask[]>(
+      `/api/task-boards/${encodeURIComponent(boardId)}/tasks?include_archived=${includeArchived}`,
+    ),
+  createTaskBoardTask: (task: DashboardTaskCreate) =>
+    fetchJSON<DashboardTask>("/api/task-boards/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(task),
+    }),
+  updateTaskBoardTask: (taskId: string, updates: DashboardTaskUpdate) =>
+    fetchJSON<DashboardTask>(`/api/task-boards/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    }),
+  deleteTaskBoardTask: (taskId: string) =>
+    fetchJSON<{ ok: boolean }>(`/api/task-boards/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" }),
+
   // Dashboard automation tasks
   getAutomationTasks: () => fetchJSON<AutomationTask[]>("/api/automation/tasks"),
   createAutomationTask: (task: { prompt: string; name?: string; workdir?: string }) =>
@@ -252,6 +281,58 @@ export interface ActionStatusResponse {
   name: string;
   pid: number | null;
   running: boolean;
+}
+
+export interface TaskBoard {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+  task_count: number;
+}
+
+export type DashboardTaskStatus =
+  | "triage"
+  | "todo"
+  | "ready"
+  | "in_progress"
+  | "blocked"
+  | "review"
+  | "completed"
+  | "archived";
+
+export type DashboardTaskAssignee = "hermes" | "sub_agent" | "tyler" | "unassigned";
+
+export interface DashboardTask {
+  id: string;
+  board_id: string;
+  title: string;
+  description: string;
+  status: DashboardTaskStatus;
+  assignee: DashboardTaskAssignee;
+  priority: string;
+  archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardTaskCreate {
+  board_id: string;
+  title: string;
+  description?: string;
+  status?: DashboardTaskStatus;
+  assignee?: DashboardTaskAssignee;
+  priority?: string;
+}
+
+export interface DashboardTaskUpdate {
+  title?: string;
+  description?: string;
+  status?: DashboardTaskStatus;
+  assignee?: DashboardTaskAssignee;
+  priority?: string;
+  archived?: boolean;
 }
 
 export interface AutomationTask {
