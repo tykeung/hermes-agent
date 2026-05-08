@@ -1,6 +1,7 @@
 """Tests for hermes_cli.web_server and related config utilities."""
 
 import os
+import sys
 import json
 import tempfile
 from pathlib import Path
@@ -124,6 +125,102 @@ class TestWebServerEndpoints:
         assert "version" in data
         assert "hermes_home" in data
         assert "active_sessions" in data
+
+    def test_automation_task_endpoint_spawns_background_chat(self, monkeypatch, tmp_path):
+        import hermes_cli.web_server as web_server
+
+        class FakeProc:
+            pid = 4321
+
+            def poll(self):
+                return None
+
+        captured = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return FakeProc()
+
+        monkeypatch.setattr(web_server.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(web_server, "_AUTOMATION_TASKS_FILE", tmp_path / "tasks.json")
+        monkeypatch.setattr(web_server, "_AUTOMATION_LOG_DIR", tmp_path / "logs")
+        web_server._AUTOMATION_PROCS.clear()
+
+        resp = self.client.post(
+            "/api/automation/tasks",
+            json={"name": "Smoke", "prompt": "Say hello", "workdir": str(tmp_path)},
+        )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["name"] == "Smoke"
+        assert data["status"] == "running"
+        assert data["pid"] == 4321
+        assert captured["cmd"][0] == sys.executable
+        assert captured["cmd"][3:6] == ["chat", "--query", "Say hello"]
+        assert captured["kwargs"]["cwd"] == str(tmp_path)
+
+        list_resp = self.client.get("/api/automation/tasks")
+        assert list_resp.status_code == 200
+        assert list_resp.json()[0]["id"] == data["id"]
+
+        log_resp = self.client.get(f"/api/automation/tasks/{data['id']}/log")
+        assert log_resp.status_code == 200
+        assert "dashboard automation task" in "\n".join(log_resp.json()["lines"])
+
+    def test_dashboard_issue_fix_endpoint_builds_structured_repair_task(self, monkeypatch, tmp_path):
+        import hermes_cli.web_server as web_server
+
+        class FakeProc:
+            pid = 8765
+
+            def poll(self):
+                return None
+
+        captured = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return FakeProc()
+
+        monkeypatch.setattr(web_server.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(web_server, "_AUTOMATION_TASKS_FILE", tmp_path / "tasks.json")
+        monkeypatch.setattr(web_server, "_AUTOMATION_LOG_DIR", tmp_path / "logs")
+        web_server._AUTOMATION_PROCS.clear()
+
+        resp = self.client.post(
+            "/api/dashboard/issue-fix",
+            json={
+                "description": "The cron tab save button does nothing",
+                "route": "/cron",
+                "page_title": "Hermes Dashboard",
+                "selected_text": "Save",
+                "console_events": [
+                    {"level": "error", "message": "POST /api/cron/jobs 500", "timestamp": "2026-05-07T00:00:00Z"}
+                ],
+            },
+        )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["name"].startswith("Fix dashboard issue: /cron")
+        assert data["workdir"] == str(web_server.PROJECT_ROOT)
+        assert data["pid"] == 8765
+        prompt = captured["cmd"][5]
+        assert "The cron tab save button does nothing" in prompt
+        assert '"route": "/cron"' in prompt
+        assert "POST /api/cron/jobs 500" in prompt
+        assert captured["kwargs"]["cwd"] == str(web_server.PROJECT_ROOT)
+
+    def test_dashboard_issue_fix_requires_description(self):
+        resp = self.client.post("/api/dashboard/issue-fix", json={"description": "   "})
+        assert resp.status_code == 400
+
+    def test_automation_task_requires_prompt(self):
+        resp = self.client.post("/api/automation/tasks", json={"prompt": "   "})
+        assert resp.status_code == 400
 
     def test_get_status_filters_unconfigured_gateway_platforms(self, monkeypatch):
         import gateway.config as gateway_config

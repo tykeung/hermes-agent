@@ -254,6 +254,17 @@ The dashboard embeds the real `hermes --tui` — **not** a rewrite.  See `hermes
 
 **Structured React UI around the TUI is allowed when it is not a second chat surface.** Sidebar widgets, inspectors, summaries, status panels, and similar supporting views (e.g. `ChatSidebar`, `ModelPickerDialog`, `ToolCall`) are fine when they complement the embedded TUI rather than replacing the transcript / composer / terminal. Keep their state independent of the PTY child's session and surface their failures non-destructively so the terminal pane keeps working unimpaired.
 
+### Dashboard Automation Tab
+
+The dashboard has an `/automation` tab (`web/src/pages/AutomationPage.tsx`) for one-shot and recurring agent tasks. Backend endpoints live in `hermes_cli/web_server.py` under `/api/automation/tasks`:
+
+- `POST /api/automation/tasks` spawns `python -m hermes_cli.main chat --query <prompt> --quiet` as a detached subprocess.
+- Optional `workdir` controls the subprocess working directory; validate it exists before spawning.
+- Metadata is persisted in profile-aware `get_hermes_home() / "automation_tasks.json"` and logs go under `get_hermes_home() / "logs" / "automation"`.
+- Process handles are in-memory only, so after dashboard restart old tasks are visible but not live-tracked. Keep this behavior explicit unless adding a real process supervisor.
+- The Automation page also uses cron endpoints for scheduled jobs; keep precise scheduling controls on `/cron`.
+- A dashboard-wide `Fix This` control (`web/src/components/DashboardIssueFixPanel.tsx`, mounted from `App.tsx`) is visible on every tab. It posts user notes, current route, selected text, and recent console warnings/errors to `POST /api/dashboard/issue-fix`, which wraps the report in a structured Hermes repair prompt and starts an automation task in `PROJECT_ROOT`.
+
 ---
 
 ## Adding New Tools

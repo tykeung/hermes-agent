@@ -68,6 +68,7 @@ export const en: Translations = {
     },
     nav: {
       analytics: "Analytics",
+      automation: "Automation",
       chat: "Chat",
       config: "Config",
       cron: "Cron",

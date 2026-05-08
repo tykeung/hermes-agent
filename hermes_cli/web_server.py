@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -53,7 +54,7 @@ try:
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
     from fastapi.staticfiles import StaticFiles
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 except ImportError:
     raise SystemExit(
         "Web UI requires fastapi and uvicorn.\n"
@@ -337,6 +338,8 @@ _CATEGORY_MERGE: Dict[str, str] = {
     "approvals": "security",
     "human_delay": "display",
     "dashboard": "display",
+    "telegram": "agent",
+    "prompt_caching": "agent",
     "code_execution": "agent",
 }
 
@@ -608,6 +611,14 @@ _ACTION_LOG_FILES: Dict[str, str] = {
 # ``name`` → most recently spawned Popen handle.  Used so ``status`` can
 # report liveness and exit code without shelling out to ``ps``.
 _ACTION_PROCS: Dict[str, subprocess.Popen] = {}
+
+# Dashboard-launched automation tasks.  These are intentionally separate from
+# cron jobs: a dashboard task is an immediate, one-shot Hermes run with a
+# durable log the UI can tail.  The process handle is in-memory, while the task
+# metadata lives in HERMES_HOME so completed runs remain visible after refresh.
+_AUTOMATION_TASKS_FILE: Path = get_hermes_home() / "automation_tasks.json"
+_AUTOMATION_LOG_DIR: Path = get_hermes_home() / "logs" / "automation"
+_AUTOMATION_PROCS: Dict[str, subprocess.Popen] = {}
 
 
 def _spawn_hermes_action(subcommand: List[str], name: str) -> subprocess.Popen:
@@ -2027,6 +2038,220 @@ class CronJobCreate(BaseModel):
 
 class CronJobUpdate(BaseModel):
     updates: dict
+
+
+class AutomationTaskCreate(BaseModel):
+    prompt: str
+    name: str = ""
+    workdir: str = ""
+
+
+class DashboardIssueConsoleEvent(BaseModel):
+    level: str = "error"
+    message: str = ""
+    timestamp: str = ""
+
+
+class DashboardIssueFixCreate(BaseModel):
+    description: str
+    route: str = ""
+    page_title: str = ""
+    user_agent: str = ""
+    selected_text: str = ""
+    console_events: List[DashboardIssueConsoleEvent] = Field(default_factory=list)
+
+
+def _read_automation_tasks() -> List[Dict[str, Any]]:
+    if not _AUTOMATION_TASKS_FILE.exists():
+        return []
+    try:
+        raw = json.loads(_AUTOMATION_TASKS_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        _log.exception("Failed to read dashboard automation tasks")
+        return []
+    return raw if isinstance(raw, list) else []
+
+
+def _write_automation_tasks(tasks: List[Dict[str, Any]]) -> None:
+    _AUTOMATION_TASKS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _AUTOMATION_TASKS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(tasks, indent=2, sort_keys=True))
+    tmp.replace(_AUTOMATION_TASKS_FILE)
+
+
+def _automation_task_status(task: Dict[str, Any]) -> Dict[str, Any]:
+    task_id = str(task.get("id", ""))
+    proc = _AUTOMATION_PROCS.get(task_id)
+    if proc is None:
+        return {**task, "running": False, "exit_code": task.get("exit_code")}
+
+    exit_code = proc.poll()
+    running = exit_code is None
+    status = "running" if running else ("completed" if exit_code == 0 else "failed")
+    if task.get("status") != status or task.get("exit_code") != exit_code:
+        tasks = _read_automation_tasks()
+        for item in tasks:
+            if item.get("id") == task_id:
+                item["status"] = status
+                item["exit_code"] = exit_code
+                if not running:
+                    item["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                task = item
+                break
+        _write_automation_tasks(tasks)
+    return {**task, "running": running, "exit_code": exit_code, "pid": proc.pid}
+
+
+def _build_dashboard_issue_fix_prompt(body: DashboardIssueFixCreate) -> str:
+    description = body.description.strip()
+    if not description:
+        raise ValueError("description is required")
+
+    console_events = [
+        {
+            "level": event.level,
+            "message": event.message[:1000],
+            "timestamp": event.timestamp,
+        }
+        for event in body.console_events[-20:]
+        if event.message.strip()
+    ]
+    context = {
+        "route": body.route.strip(),
+        "page_title": body.page_title.strip(),
+        "selected_text": body.selected_text.strip()[:1000],
+        "user_agent": body.user_agent.strip()[:500],
+        "console_events": console_events,
+    }
+    context_json = json.dumps(context, indent=2, sort_keys=True)
+    return f"""The Hermes Agent dashboard has a user-reported broken feature. Investigate and apply a fix.
+
+User report:
+{description}
+
+Dashboard context captured by the UI:
+{context_json}
+
+Requirements:
+1. Work in the Hermes Agent source checkout for this dashboard.
+2. Reproduce or inspect the likely frontend/backend route involved before editing.
+3. Apply the smallest safe fix for the dashboard issue.
+4. Add or update targeted tests when practical.
+5. Run relevant validation commands (at minimum targeted backend tests for touched endpoints and `npm run build` for dashboard frontend changes when dependencies are available).
+6. Update dashboard docs or agent notes if the workflow changes.
+7. Commit the completed fix with a clear message. Push if repository policy allows it.
+8. If the issue cannot be fixed autonomously, write a clear failure summary with exact blockers and next steps.
+"""
+
+
+def _spawn_dashboard_issue_fix(body: DashboardIssueFixCreate) -> Dict[str, Any]:
+    prompt = _build_dashboard_issue_fix_prompt(body)
+    route = body.route.strip() or "current tab"
+    name = f"Fix dashboard issue: {route[:48]}"
+    return _spawn_automation_task(
+        AutomationTaskCreate(prompt=prompt, name=name, workdir=str(PROJECT_ROOT))
+    )
+
+
+def _spawn_automation_task(body: AutomationTaskCreate) -> Dict[str, Any]:
+    prompt = body.prompt.strip()
+    if not prompt:
+        raise ValueError("prompt is required")
+
+    task_id = f"dash_{uuid.uuid4().hex[:12]}"
+    name = body.name.strip() or prompt[:72]
+    workdir = body.workdir.strip()
+    cwd = Path(workdir).expanduser() if workdir else PROJECT_ROOT
+    if not cwd.exists() or not cwd.is_dir():
+        raise ValueError(f"workdir does not exist or is not a directory: {cwd}")
+
+    _AUTOMATION_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = _AUTOMATION_LOG_DIR / f"{task_id}.log"
+    log_file = open(log_path, "ab", buffering=0)
+    log_file.write(
+        f"=== dashboard automation task {task_id} started {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n".encode()
+    )
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "hermes_cli.main",
+        "chat",
+        "--query",
+        prompt,
+        "--quiet",
+    ]
+    popen_kwargs: Dict[str, Any] = {
+        "cwd": str(cwd),
+        "stdin": subprocess.DEVNULL,
+        "stdout": log_file,
+        "stderr": subprocess.STDOUT,
+        "env": {**os.environ, "HERMES_NONINTERACTIVE": "1"},
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = (
+            subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    proc = subprocess.Popen(cmd, **popen_kwargs)
+    _AUTOMATION_PROCS[task_id] = proc
+
+    task = {
+        "id": task_id,
+        "name": name,
+        "prompt": prompt,
+        "workdir": str(cwd),
+        "log_file": str(log_path),
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "finished_at": None,
+        "status": "running",
+        "running": True,
+        "exit_code": None,
+        "pid": proc.pid,
+    }
+    tasks = _read_automation_tasks()
+    tasks.insert(0, task)
+    _write_automation_tasks(tasks[:100])
+    return task
+
+
+@app.post("/api/dashboard/issue-fix")
+async def create_dashboard_issue_fix(body: DashboardIssueFixCreate):
+    try:
+        return _spawn_dashboard_issue_fix(body)
+    except Exception as e:
+        _log.exception("POST /api/dashboard/issue-fix failed")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/automation/tasks")
+async def list_automation_tasks():
+    return [_automation_task_status(task) for task in _read_automation_tasks()]
+
+
+@app.post("/api/automation/tasks")
+async def create_automation_task(body: AutomationTaskCreate):
+    try:
+        return _spawn_automation_task(body)
+    except Exception as e:
+        _log.exception("POST /api/automation/tasks failed")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/automation/tasks/{task_id}/log")
+async def get_automation_task_log(task_id: str, lines: int = 200):
+    tasks = _read_automation_tasks()
+    task = next((item for item in tasks if item.get("id") == task_id), None)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Automation task not found")
+    log_path = Path(str(task.get("log_file", "")))
+    return {
+        "task": _automation_task_status(task),
+        "lines": _tail_lines(log_path, min(max(lines, 1), 2000)),
+    }
 
 
 @app.get("/api/cron/jobs")

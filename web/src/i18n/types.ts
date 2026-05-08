@@ -68,6 +68,7 @@ export interface Translations {
     };
     nav: {
       analytics: string;
+      automation: string;
       chat: string;
       config: string;
       cron: string;

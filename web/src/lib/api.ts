@@ -202,6 +202,27 @@ export const api = {
       `/api/actions/${encodeURIComponent(name)}/status?lines=${lines}`,
     ),
 
+  // Dashboard automation tasks
+  getAutomationTasks: () => fetchJSON<AutomationTask[]>("/api/automation/tasks"),
+  createAutomationTask: (task: { prompt: string; name?: string; workdir?: string }) =>
+    fetchJSON<AutomationTask>("/api/automation/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(task),
+    }),
+  getAutomationTaskLog: (id: string, lines = 200) =>
+    fetchJSON<AutomationTaskLogResponse>(
+      `/api/automation/tasks/${encodeURIComponent(id)}/log?lines=${lines}`,
+    ),
+
+  // Dashboard issue fixer
+  createDashboardIssueFix: (issue: DashboardIssueFixCreate) =>
+    fetchJSON<AutomationTask>("/api/dashboard/issue-fix", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(issue),
+    }),
+
   // Dashboard plugins
   getPlugins: () =>
     fetchJSON<PluginManifestResponse[]>("/api/dashboard/plugins"),
@@ -231,6 +252,40 @@ export interface ActionStatusResponse {
   name: string;
   pid: number | null;
   running: boolean;
+}
+
+export interface AutomationTask {
+  id: string;
+  name: string;
+  prompt: string;
+  workdir: string;
+  log_file: string;
+  created_at: string;
+  finished_at?: string | null;
+  status: "running" | "completed" | "failed" | string;
+  running: boolean;
+  exit_code?: number | null;
+  pid?: number | null;
+}
+
+export interface AutomationTaskLogResponse {
+  task: AutomationTask;
+  lines: string[];
+}
+
+export interface DashboardIssueConsoleEvent {
+  level: "error" | "warn" | string;
+  message: string;
+  timestamp: string;
+}
+
+export interface DashboardIssueFixCreate {
+  description: string;
+  route: string;
+  page_title?: string;
+  user_agent?: string;
+  selected_text?: string;
+  console_events?: DashboardIssueConsoleEvent[];
 }
 
 export interface PlatformStatus {

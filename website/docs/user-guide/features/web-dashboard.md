@@ -1,7 +1,7 @@
 ---
 sidebar_position: 15
 title: "Web Dashboard"
-description: "Browser-based dashboard for managing configuration, API keys, sessions, logs, analytics, cron jobs, and skills"
+description: "Browser-based dashboard for managing configuration, API keys, sessions, logs, analytics, automation tasks, cron jobs, and skills"
 ---
 
 # Web Dashboard
@@ -155,6 +155,29 @@ Usage and cost analytics computed from session history. Select a time period (7,
 - **Daily breakdown table** — date, session count, input tokens, output tokens, cache hit rate, and cost for each day
 - **Per-model breakdown** — table showing each model used, its session count, token usage, and estimated cost
 
+### Automation
+
+The **Automation** tab is a command center for turning dashboard input into agent work:
+
+- **Run now** — enter a prompt and optional working directory to spawn a background `hermes chat --query ...` task immediately
+- **Task list** — see dashboard-launched tasks with status, PID, exit code, start time, prompt preview, and working directory
+- **Task log** — tail the per-task log under `~/.hermes/logs/automation/` without leaving the browser
+- **Schedule every 4h** — convert the current prompt into a recurring cron job for a fast automation loop
+- **Scheduled automations** — preview existing cron jobs and jump to the Cron page for full scheduling controls
+
+This is best for one-shot operational tasks, smoke checks, research runs, and project maintenance. Use the Cron page when you need precise schedules, delivery targets, pause/resume, or manual trigger controls.
+
+### Fix This control
+
+Every dashboard tab has a floating **Fix This** button in the lower-right corner. Use it when a dashboard feature is broken or confusing:
+
+1. Navigate to the broken tab or leave the broken control visible.
+2. Click **Fix This**.
+3. Describe what is wrong in plain language.
+4. Submit the report.
+
+The browser attaches the current route, page title, any selected text, and recent console warnings/errors. The server receives the report at `POST /api/dashboard/issue-fix`, wraps it into a structured repair prompt, and starts a background Automation task in the Hermes Agent source checkout. Open the Automation tab to watch logs and completion status.
+
 ### Cron
 
 Create and manage scheduled cron jobs that run agent prompts on a recurring schedule.
@@ -252,6 +275,22 @@ Returns log lines. Query parameters: `file` (agent/errors/gateway), `lines` (cou
 ### GET /api/analytics/usage
 
 Returns token usage, cost, and session analytics. Query parameter: `days` (default 30). Response includes daily breakdowns and per-model aggregates.
+
+### GET /api/automation/tasks
+
+Returns dashboard-launched automation tasks, including status, PID, exit code, prompt, working directory, and log file path.
+
+### POST /api/automation/tasks
+
+Starts a one-shot background Hermes task. Body: `{"prompt": "...", "name": "...", "workdir": "/path/to/project"}`. The server runs `hermes chat --query` in the selected working directory and writes output to `~/.hermes/logs/automation/<task_id>.log`.
+
+### GET /api/automation/tasks/\{task_id\}/log
+
+Returns the selected automation task plus the tail of its log. Query parameter: `lines` (default 200).
+
+### POST /api/dashboard/issue-fix
+
+Starts a dashboard self-repair task from a Fix This report. Body: `{"description": "...", "route": "/cron", "page_title": "...", "selected_text": "...", "console_events": [...]}`. The server builds a structured repair prompt and launches it as an Automation task in the Hermes Agent source checkout.
 
 ### GET /api/cron/jobs
 

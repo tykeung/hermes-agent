@@ -67,6 +67,7 @@ export const zh: Translations = {
     },
     nav: {
       analytics: "分析",
+      automation: "自动化",
       chat: "对话",
       config: "配置",
       cron: "定时任务",
