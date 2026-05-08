@@ -108,6 +108,7 @@ export interface Translations {
     pid: string;
     platformDisconnected: string;
     platformError: string;
+    platformRetrying: string;
     activeSessions: string;
     recentSessions: string;
     restartGateway: string;

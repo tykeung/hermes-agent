@@ -13,6 +13,7 @@ export function PlatformsCard({ platforms }: PlatformsCardProps) {
   > = {
     connected: { tone: "success", label: t.status.connected },
     disconnected: { tone: "warning", label: t.status.disconnected },
+    retrying: { tone: "warning", label: t.status.platformRetrying },
     fatal: { tone: "destructive", label: t.status.error },
   };
 

@@ -108,6 +108,7 @@ export const en: Translations = {
     pid: "PID",
     platformDisconnected: "disconnected",
     platformError: "error",
+    platformRetrying: "retrying",
     recentSessions: "Recent Sessions",
     restartGateway: "Restart Gateway",
     restartingGateway: "Restarting gateway…",

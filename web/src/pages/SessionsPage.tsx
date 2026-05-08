@@ -599,13 +599,18 @@ export default function SessionsPage() {
       });
     }
     const failedPlatformEntries = platformEntries.filter(
-      ([, info]) => info.state === "fatal" || info.state === "disconnected",
+      ([, info]) =>
+        info.state === "fatal" ||
+        info.state === "disconnected" ||
+        info.state === "retrying",
     );
     for (const [name, info] of failedPlatformEntries) {
       const stateLabel =
         info.state === "fatal"
           ? t.status.platformError
-          : t.status.platformDisconnected;
+          : info.state === "retrying"
+            ? t.status.platformRetrying
+            : t.status.platformDisconnected;
       alerts.push({
         message: `${name.charAt(0).toUpperCase() + name.slice(1)} ${stateLabel}`,
         detail: info.error_message ?? undefined,

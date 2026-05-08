@@ -107,6 +107,7 @@ export const zh: Translations = {
     pid: "进程",
     platformDisconnected: "已断开",
     platformError: "错误",
+    platformRetrying: "正在重试",
     recentSessions: "最近会话",
     restartGateway: "重启网关",
     restartingGateway: "正在重启网关…",

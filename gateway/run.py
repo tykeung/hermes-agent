@@ -2816,9 +2816,17 @@ class GatewayRunner:
                     continue  # not time yet
 
                 if info["attempts"] >= _MAX_ATTEMPTS:
+                    attempts = info["attempts"]
+                    message = f"failed to reconnect after {attempts} attempts"
+                    self._update_platform_runtime_status(
+                        platform.value,
+                        platform_state="disconnected",
+                        error_code="reconnect_exhausted",
+                        error_message=message,
+                    )
                     logger.warning(
                         "Giving up reconnecting %s after %d attempts",
-                        platform.value, info["attempts"],
+                        platform.value, attempts,
                     )
                     del self._failed_platforms[platform]
                     continue

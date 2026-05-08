@@ -254,6 +254,11 @@ The dashboard embeds the real `hermes --tui` — **not** a rewrite.  See `hermes
 
 **Structured React UI around the TUI is allowed when it is not a second chat surface.** Sidebar widgets, inspectors, summaries, status panels, and similar supporting views (e.g. `ChatSidebar`, `ModelPickerDialog`, `ToolCall`) are fine when they complement the embedded TUI rather than replacing the transcript / composer / terminal. Keep their state independent of the PTY child's session and surface their failures non-destructively so the terminal pane keeps working unimpaired.
 
+### Dashboard Gateway Health
+
+- `/api/status` exposes `gateway_platforms` from `gateway/status.py`; the Sessions page and `PlatformsCard` surface platform states including `connected`, `retrying`, `disconnected`, and `fatal`.
+- The gateway reconnect watcher marks a platform `retrying` while backoff retries are active and `disconnected` with `error_code="reconnect_exhausted"` after the max retry count is exhausted. Keep those states visible in dashboard warnings so operators do not see a stale “failed to reconnect” message with no terminal state.
+
 ### Dashboard Automation Tab
 
 The dashboard has an `/automation` tab (`web/src/pages/AutomationPage.tsx`) for one-shot and recurring agent tasks. Backend endpoints live in `hermes_cli/web_server.py` under `/api/automation/tasks`:
