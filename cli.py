@@ -3452,6 +3452,11 @@ class HermesCLI:
             return "class:status-bar-warn"
         return "class:status-bar-dim"
 
+    def _status_bar_rate_limit_style(self, percent_used: Optional[float]) -> str:
+        if percent_used is None:
+            return "class:status-bar-dim"
+        return self._status_bar_context_style(int(round(percent_used)))
+
     def _build_context_bar(self, percent_used: Optional[int], width: int = 10) -> str:
         safe_percent = max(0, min(100, percent_used or 0))
         filled = round((safe_percent / 100) * width)
@@ -3530,6 +3535,7 @@ class HermesCLI:
             "session_total_tokens": 0,
             "session_api_calls": 0,
             "compressions": 0,
+            "rate_limit_parts": [],
             "active_background_tasks": 0,
             "active_background_processes": 0,
         }
@@ -3563,6 +3569,19 @@ class HermesCLI:
         snapshot["session_completion_tokens"] = getattr(agent, "session_completion_tokens", 0) or 0
         snapshot["session_total_tokens"] = getattr(agent, "session_total_tokens", 0) or 0
         snapshot["session_api_calls"] = getattr(agent, "session_api_calls", 0) or 0
+        try:
+            rl_state = agent.get_rate_limit_state()
+        except Exception:
+            rl_state = None
+        if rl_state and getattr(rl_state, "has_data", False):
+            try:
+                from agent.rate_limit_tracker import build_status_bar_rate_limit_parts
+                snapshot["rate_limit_parts"] = [
+                    {"label": part.label, "text": part.text, "percent": float(part.percent)}
+                    for part in build_status_bar_rate_limit_parts(rl_state)
+                ]
+            except Exception:
+                pass
 
         compressor = getattr(agent, "context_compressor", None)
         if compressor:
@@ -3806,7 +3825,11 @@ class HermesCLI:
                 context_label = "ctx --"
 
             compressions = snapshot.get("compressions", 0)
+            rate_limit_parts = snapshot.get("rate_limit_parts", [])
             parts = [f"⚕ {snapshot['model_short']}", context_label, percent_label]
+            for part in rate_limit_parts:
+                if part.get("text"):
+                    parts.append(str(part["text"]))
             if compressions:
                 parts.append(f"🗜️ {compressions}")
             bg_count = snapshot.get("active_background_tasks", 0)
@@ -3890,6 +3913,7 @@ class HermesCLI:
 
                     bar_style = self._status_bar_context_style(percent)
                     compressions = snapshot.get("compressions", 0)
+                    rate_limit_parts = snapshot.get("rate_limit_parts", [])
                     bg_count = snapshot.get("active_background_tasks", 0)
                     bg_proc_count = snapshot.get("active_background_processes", 0)
                     frags = [
@@ -3902,6 +3926,12 @@ class HermesCLI:
                         ("class:status-bar-dim", " "),
                         (bar_style, percent_label),
                     ]
+                    for part in rate_limit_parts:
+                        text = str(part.get("text") or "")
+                        if not text:
+                            continue
+                        frags.append(("class:status-bar-dim", " │ "))
+                        frags.append((self._status_bar_rate_limit_style(part.get("percent")), text))
                     if compressions:
                         frags.append(("class:status-bar-dim", " │ "))
                         frags.append((self._compression_count_style(compressions), f"🗜️ {compressions}"))

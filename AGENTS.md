@@ -231,6 +231,13 @@ Newline-delimited JSON-RPC over stdio. Requests from Ink, events from Python. Se
 1. Built-in client commands (`/help`, `/quit`, `/clear`, `/resume`, `/copy`, `/paste`, etc.) handled locally in `app.tsx`
 2. Everything else → `slash.exec` (runs in persistent `_SlashWorker` subprocess) → `command.dispatch` fallback
 
+### Usage / Rate-Limit Visibility
+
+- `agent/rate_limit_tracker.py` parses both generic `x-ratelimit-*` headers and Codex plan headers (`x-codex-primary-*`, `x-codex-secondary-*`).
+- The classic prompt_toolkit footer gets quota parts from `HermesCLI._get_status_bar_snapshot()` and renders them in both `_build_status_bar_text()` and `_get_status_bar_fragments()`.
+- The Ink TUI footer gets the same preformatted quota parts through `tui_gateway/server.py::_get_usage()` as `usage.rate_limit_parts`, and `ui-tui/src/components/appChrome.tsx` renders them.
+- Codex status-bar parts must stay compact and absolute-time based: `5h 42% May 2 8:05PM` for the 5-hour bucket, `wk 73% Fri May 9 8:05PM` for the weekly bucket.
+
 ### Dev Commands
 
 ```bash

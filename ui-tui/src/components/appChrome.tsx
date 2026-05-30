@@ -143,6 +143,10 @@ function ctxBarColor(pct: number | undefined, t: Theme) {
   return t.color.statusGood
 }
 
+function quotaTextColor(pct: number | undefined, t: Theme) {
+  return ctxBarColor(pct, t)
+}
+
 function statusSessionCountLabel(count: number) {
   return `${count} ${count === 1 ? 'session' : 'sessions'}`
 }
@@ -312,6 +316,7 @@ export function StatusRule({
 }: StatusRuleProps) {
   const pct = usage.context_percent
   const barColor = ctxBarColor(pct, t)
+  const rateLimitParts = usage.rate_limit_parts ?? []
 
   const ctxLabel = usage.context_max
     ? `${fmtK(usage.context_used ?? 0)}/${fmtK(usage.context_max)}`
@@ -366,6 +371,12 @@ export function StatusRule({
             <Text color={barColor}>[{bar}]</Text> <Text color={barColor}>{pct != null ? `${pct}%` : ''}</Text>
           </Text>
         ) : null}
+        {rateLimitParts.map(part => (
+          <Text color={t.color.muted} key={part.text} wrap="truncate-end">
+            {' │ '}
+            <Text color={quotaTextColor(part.percent, t)}>{part.text}</Text>
+          </Text>
+        ))}
         {sessionStartedAt ? (
           <Text color={t.color.muted} wrap="truncate-end">
             {' │ '}

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from agent.rate_limit_tracker import CodexQuotaWindow, RateLimitState
 from cli import HermesCLI
 
 
@@ -29,6 +30,7 @@ def _attach_agent(
     context_tokens: int,
     context_length: int,
     compressions: int = 0,
+    rate_limit_state: RateLimitState | None = None,
 ):
     cli_obj.agent = SimpleNamespace(
         model=cli_obj.model,
@@ -42,7 +44,7 @@ def _attach_agent(
         session_completion_tokens=completion_tokens,
         session_total_tokens=total_tokens,
         session_api_calls=api_calls,
-        get_rate_limit_state=lambda: None,
+        get_rate_limit_state=lambda: rate_limit_state,
         context_compressor=SimpleNamespace(
             last_prompt_tokens=context_tokens,
             context_length=context_length,
@@ -80,6 +82,68 @@ class TestCLIStatusBar:
         assert "6%" in text
         assert "$0.06" not in text  # cost hidden by default
         assert "15m" in text
+
+    def test_build_status_bar_text_includes_codex_quota_reset_times(self):
+        fixed_now = 1_746_216_000.0  # 2025-05-02 00:00:00 UTC
+        rl_state = RateLimitState(
+            codex_primary=CodexQuotaWindow(label="5h", used_percent=42.0, reset_seconds=300.0, captured_at=fixed_now),
+            codex_secondary=CodexQuotaWindow(label="wk", used_percent=73.0, reset_seconds=604_800.0, captured_at=fixed_now),
+            captured_at=fixed_now,
+            provider="openai-codex",
+        )
+        cli_obj = _attach_agent(
+            _make_cli(model="gpt-5.3-codex"),
+            prompt_tokens=10_230,
+            completion_tokens=2_220,
+            total_tokens=12_450,
+            api_calls=7,
+            context_tokens=12_450,
+            context_length=200_000,
+            rate_limit_state=rl_state,
+        )
+
+        with patch("agent.rate_limit_tracker.time.time", return_value=fixed_now), \
+             patch("agent.rate_limit_tracker.datetime") as mock_dt:
+            mock_dt.fromtimestamp.side_effect = lambda ts: datetime.fromtimestamp(ts)
+            text = cli_obj._build_status_bar_text(width=200)
+
+        assert "5h 42%" in text
+        assert "wk 73%" in text
+        assert "May 2" in text
+        assert "Fri May 9" in text
+
+    def test_get_status_bar_fragments_includes_codex_quota_reset_times(self):
+        fixed_now = 1_746_216_000.0
+        rl_state = RateLimitState(
+            codex_primary=CodexQuotaWindow(label="5h", used_percent=42.0, reset_seconds=300.0, captured_at=fixed_now),
+            codex_secondary=CodexQuotaWindow(label="wk", used_percent=73.0, reset_seconds=604_800.0, captured_at=fixed_now),
+            captured_at=fixed_now,
+            provider="openai-codex",
+        )
+        cli_obj = _attach_agent(
+            _make_cli(model="gpt-5.3-codex"),
+            prompt_tokens=10_230,
+            completion_tokens=2_220,
+            total_tokens=12_450,
+            api_calls=7,
+            context_tokens=12_450,
+            context_length=200_000,
+            rate_limit_state=rl_state,
+        )
+        cli_obj._status_bar_visible = True
+
+        mock_app = MagicMock()
+        mock_app.output.get_size.return_value = MagicMock(columns=200)
+
+        with patch("agent.rate_limit_tracker.time.time", return_value=fixed_now), \
+             patch("agent.rate_limit_tracker.datetime") as mock_dt, \
+             patch("prompt_toolkit.application.get_app", return_value=mock_app):
+            mock_dt.fromtimestamp.side_effect = lambda ts: datetime.fromtimestamp(ts)
+            frags = cli_obj._get_status_bar_fragments()
+
+        frag_texts = [text for _, text in frags]
+        assert any("5h 42%" in text for text in frag_texts)
+        assert any("wk 73%" in text for text in frag_texts)
 
     def test_input_height_counts_wide_characters_using_cell_width(self):
         cli_obj = _make_cli()

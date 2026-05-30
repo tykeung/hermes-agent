@@ -81,4 +81,37 @@ describe('StatusRule session count click target', () => {
     clickableSessionCount!.props.onClick({ stopImmediatePropagation: vi.fn() })
     expect(openSwitcher).toHaveBeenCalledOnce()
   })
+
+  it('renders codex quota reset labels in the status rule', () => {
+    const element = StatusRule({
+      bgCount: 0,
+      busy: false,
+      cols: 200,
+      cwdLabel: '~/repo',
+      liveSessionCount: 0,
+      model: 'gpt-5.3-codex',
+      onSessionCountClick: undefined,
+      sessionStartedAt: null,
+      showCost: false,
+      status: 'ready',
+      statusColor: DEFAULT_THEME.color.ok,
+      t: DEFAULT_THEME,
+      turnStartedAt: null,
+      usage: {
+        context_max: 200000,
+        context_percent: 6,
+        context_used: 12450,
+        rate_limit_parts: [
+          { label: '5h', percent: 42, text: '5h 42% May 2 8:05PM' },
+          { label: 'wk', percent: 73, text: 'wk 73% Fri May 9 8:05PM' }
+        ],
+        total: 12450
+      },
+      voiceLabel: ''
+    })
+
+    const text = textContent(element)
+    expect(text).toContain('5h 42% May 2 8:05PM')
+    expect(text).toContain('wk 73% Fri May 9 8:05PM')
+  })
 })

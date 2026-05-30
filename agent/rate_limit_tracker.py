@@ -1,35 +1,29 @@
 """Rate limit tracking for inference API responses.
 
-Captures x-ratelimit-* headers from provider responses and provides
-formatted display for the /usage slash command.  Currently supports
-the Nous Portal header format (also used by OpenRouter and OpenAI-compatible
-APIs that follow the same convention).
+Captures rate-limit headers from provider responses and provides formatted
+rendering for /usage and status bars.
 
-Header schema (12 headers total):
-    x-ratelimit-limit-requests          RPM cap
-    x-ratelimit-limit-requests-1h       RPH cap
-    x-ratelimit-limit-tokens            TPM cap
-    x-ratelimit-limit-tokens-1h         TPH cap
-    x-ratelimit-remaining-requests      requests left in minute window
-    x-ratelimit-remaining-requests-1h   requests left in hour window
-    x-ratelimit-remaining-tokens        tokens left in minute window
-    x-ratelimit-remaining-tokens-1h     tokens left in hour window
-    x-ratelimit-reset-requests          seconds until minute request window resets
-    x-ratelimit-reset-requests-1h       seconds until hour request window resets
-    x-ratelimit-reset-tokens            seconds until minute token window resets
-    x-ratelimit-reset-tokens-1h         seconds until hour token window resets
+Supported header families:
+
+- Generic OpenAI-compatible ``x-ratelimit-*`` headers
+- OpenAI Codex plan/quota headers exposed by ChatGPT/Codex responses:
+  - ``x-codex-primary-used-percent`` + ``x-codex-primary-reset-after-seconds``
+    → 5-hour window
+  - ``x-codex-secondary-used-percent`` + ``x-codex-secondary-reset-after-seconds``
+    → weekly window
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Mapping, Optional
 
 
 @dataclass
 class RateLimitBucket:
-    """One rate-limit window (e.g. requests per minute)."""
+    """One generic rate-limit window (e.g. requests per minute)."""
 
     limit: int = 0
     remaining: int = 0
@@ -54,6 +48,25 @@ class RateLimitBucket:
 
 
 @dataclass
+class CodexQuotaWindow:
+    """A Codex plan quota window expressed directly as used percent."""
+
+    label: str = ""
+    used_percent: float = 0.0
+    reset_seconds: float = 0.0
+    captured_at: float = 0.0
+
+    @property
+    def remaining_seconds_now(self) -> float:
+        elapsed = time.time() - self.captured_at
+        return max(0.0, self.reset_seconds - elapsed)
+
+    @property
+    def reset_at_timestamp(self) -> float:
+        return time.time() + self.remaining_seconds_now
+
+
+@dataclass
 class RateLimitState:
     """Full rate-limit state parsed from response headers."""
 
@@ -61,8 +74,12 @@ class RateLimitState:
     requests_hour: RateLimitBucket = field(default_factory=RateLimitBucket)
     tokens_min: RateLimitBucket = field(default_factory=RateLimitBucket)
     tokens_hour: RateLimitBucket = field(default_factory=RateLimitBucket)
+    codex_primary: Optional[CodexQuotaWindow] = None
+    codex_secondary: Optional[CodexQuotaWindow] = None
     captured_at: float = 0.0  # when the headers were captured
     provider: str = ""
+    codex_plan_type: str = ""
+    codex_active_limit: str = ""
 
     @property
     def has_data(self) -> bool:
@@ -73,6 +90,17 @@ class RateLimitState:
         if not self.has_data:
             return float("inf")
         return time.time() - self.captured_at
+
+    @property
+    def has_codex_quota(self) -> bool:
+        return self.codex_primary is not None or self.codex_secondary is not None
+
+
+@dataclass
+class StatusBarRateLimitPart:
+    label: str
+    text: str
+    percent: float
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -89,28 +117,42 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _parse_codex_quota_window(
+    lowered: Mapping[str, str],
+    prefix: str,
+    label: str,
+    now: float,
+) -> Optional[CodexQuotaWindow]:
+    used = lowered.get(f"x-codex-{prefix}-used-percent")
+    reset = lowered.get(f"x-codex-{prefix}-reset-after-seconds")
+    if used is None and reset is None:
+        return None
+    return CodexQuotaWindow(
+        label=label,
+        used_percent=max(0.0, min(100.0, _safe_float(used))),
+        reset_seconds=max(0.0, _safe_float(reset)),
+        captured_at=now,
+    )
+
+
 def parse_rate_limit_headers(
     headers: Mapping[str, str],
     provider: str = "",
 ) -> Optional[RateLimitState]:
-    """Parse x-ratelimit-* headers into a RateLimitState.
+    """Parse provider rate-limit headers into a RateLimitState.
 
-    Returns None if no rate limit headers are present.
+    Returns None if no supported headers are present.
     """
-    # Normalize to lowercase so lookups work regardless of how the server
-    # capitalises headers (HTTP header names are case-insensitive per RFC 7230).
     lowered = {k.lower(): v for k, v in headers.items()}
 
-    # Quick check: at least one rate limit header must exist
-    has_any = any(k.startswith("x-ratelimit-") for k in lowered)
-    if not has_any:
+    has_any_ratelimit = any(k.startswith("x-ratelimit-") for k in lowered)
+    has_any_codex = any(k.startswith("x-codex-") for k in lowered)
+    if not has_any_ratelimit and not has_any_codex:
         return None
 
     now = time.time()
 
     def _bucket(resource: str, suffix: str = "") -> RateLimitBucket:
-        # e.g. resource="requests", suffix="" -> per-minute
-        #      resource="tokens", suffix="-1h" -> per-hour
         tag = f"{resource}{suffix}"
         return RateLimitBucket(
             limit=_safe_int(lowered.get(f"x-ratelimit-limit-{tag}")),
@@ -124,8 +166,12 @@ def parse_rate_limit_headers(
         requests_hour=_bucket("requests", "-1h"),
         tokens_min=_bucket("tokens"),
         tokens_hour=_bucket("tokens", "-1h"),
+        codex_primary=_parse_codex_quota_window(lowered, "primary", "5h", now),
+        codex_secondary=_parse_codex_quota_window(lowered, "secondary", "wk", now),
         captured_at=now,
         provider=provider,
+        codex_plan_type=str(lowered.get("x-codex-plan-type", "") or ""),
+        codex_active_limit=str(lowered.get("x-codex-active-limit", "") or ""),
     )
 
 
@@ -164,8 +210,17 @@ def _bar(pct: float, width: int = 20) -> str:
     return f"[{'█' * filled}{'░' * empty}]"
 
 
+def _format_reset_datetime(ts: float, *, weekly: bool) -> str:
+    dt = datetime.fromtimestamp(ts).astimezone()
+    time_label = dt.strftime("%I:%M%p").lstrip("0") or dt.strftime("%I:%M%p")
+    base = f"{dt.strftime('%b')} {dt.day} {time_label}"
+    if weekly:
+        return f"{dt.strftime('%a')} {base}"
+    return base
+
+
 def _bucket_line(label: str, bucket: RateLimitBucket, label_width: int = 14) -> str:
-    """Format one bucket as a single line."""
+    """Format one generic bucket as a single line."""
     if bucket.limit <= 0:
         return f"  {label:<{label_width}}  (no data)"
 
@@ -177,6 +232,41 @@ def _bucket_line(label: str, bucket: RateLimitBucket, label_width: int = 14) -> 
 
     bar = _bar(pct)
     return f"  {label:<{label_width}} {bar} {pct:5.1f}%  {used}/{limit} used  ({remaining} left, resets in {reset})"
+
+
+def _codex_line(window: CodexQuotaWindow, *, weekly: bool, label_width: int = 14) -> str:
+    pct = window.used_percent
+    reset_at = _format_reset_datetime(window.reset_at_timestamp, weekly=weekly)
+    bar = _bar(pct)
+    return f"  {window.label:<{label_width}} {bar} {pct:5.1f}%  used  (resets {reset_at})"
+
+
+def build_status_bar_rate_limit_parts(state: RateLimitState) -> list[StatusBarRateLimitPart]:
+    """Return compact, absolute-reset quota parts for status bars.
+
+    Today only Codex plan windows are surfaced in the live status bars.
+    """
+    if not state.has_codex_quota:
+        return []
+
+    parts: list[StatusBarRateLimitPart] = []
+    if state.codex_primary is not None:
+        parts.append(
+            StatusBarRateLimitPart(
+                label="5h",
+                text=f"5h {state.codex_primary.used_percent:.0f}% {_format_reset_datetime(state.codex_primary.reset_at_timestamp, weekly=False)}",
+                percent=state.codex_primary.used_percent,
+            )
+        )
+    if state.codex_secondary is not None:
+        parts.append(
+            StatusBarRateLimitPart(
+                label="wk",
+                text=f"wk {state.codex_secondary.used_percent:.0f}% {_format_reset_datetime(state.codex_secondary.reset_at_timestamp, weekly=True)}",
+                percent=state.codex_secondary.used_percent,
+            )
+        )
+    return parts
 
 
 def format_rate_limit_display(state: RateLimitState) -> str:
@@ -194,6 +284,23 @@ def format_rate_limit_display(state: RateLimitState) -> str:
 
     provider_label = state.provider.title() if state.provider else "Provider"
 
+    if state.has_codex_quota:
+        lines = [f"{provider_label} Quota (captured {freshness}):", ""]
+        if state.codex_primary is not None:
+            lines.append(_codex_line(state.codex_primary, weekly=False))
+        if state.codex_secondary is not None:
+            lines.append(_codex_line(state.codex_secondary, weekly=True))
+        warnings = []
+        for label, window in (("5h", state.codex_primary), ("weekly", state.codex_secondary)):
+            if window is not None and window.used_percent >= 80:
+                warnings.append(
+                    f"  ⚠ {label} quota at {window.used_percent:.0f}% — resets in {_fmt_seconds(window.remaining_seconds_now)}"
+                )
+        if warnings:
+            lines.append("")
+            lines.extend(warnings)
+        return "\n".join(lines)
+
     lines = [
         f"{provider_label} Rate Limits (captured {freshness}):",
         "",
@@ -204,7 +311,6 @@ def format_rate_limit_display(state: RateLimitState) -> str:
         _bucket_line("Tokens/hr", state.tokens_hour),
     ]
 
-    # Add warnings if any bucket is getting hot
     warnings = []
     for label, bucket in [
         ("requests/min", state.requests_min),
@@ -227,6 +333,10 @@ def format_rate_limit_compact(state: RateLimitState) -> str:
     """One-line compact summary for status bars / gateway messages."""
     if not state.has_data:
         return "No rate limit data."
+
+    if state.has_codex_quota:
+        parts = [part.text for part in build_status_bar_rate_limit_parts(state)]
+        return " | ".join(parts) if parts else "No rate limit data."
 
     rm = state.requests_min
     tm = state.tokens_min

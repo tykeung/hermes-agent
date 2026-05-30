@@ -172,6 +172,7 @@ export interface Usage {
   cost_usd?: number
   input: number
   output: number
+  rate_limit_parts?: { label: string; percent?: number; text: string }[]
   reasoning?: number
   total: number
 }

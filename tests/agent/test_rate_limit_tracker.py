@@ -5,9 +5,11 @@ import pytest
 from agent.rate_limit_tracker import (
     RateLimitBucket,
     RateLimitState,
+    CodexQuotaWindow,
     parse_rate_limit_headers,
     format_rate_limit_display,
     format_rate_limit_compact,
+    build_status_bar_rate_limit_parts,
     _fmt_count,
     _fmt_seconds,
     _bar,
@@ -29,6 +31,15 @@ NOUS_HEADERS = {
     "x-ratelimit-reset-requests-1h": "3500.0",
     "x-ratelimit-reset-tokens": "42.3",
     "x-ratelimit-reset-tokens-1h": "3490.0",
+}
+
+CODEX_HEADERS = {
+    "x-codex-primary-used-percent": "42",
+    "x-codex-primary-reset-after-seconds": "300",
+    "x-codex-secondary-used-percent": "73",
+    "x-codex-secondary-reset-after-seconds": "604800",
+    "x-codex-plan-type": "pro",
+    "x-codex-active-limit": "standard",
 }
 
 
@@ -88,6 +99,17 @@ class TestParseHeaders:
         assert state.requests_min.limit == 0
         assert state.requests_min.remaining == 0
         assert state.requests_min.reset_seconds == 0.0
+
+    def test_codex_headers(self):
+        state = parse_rate_limit_headers(CODEX_HEADERS, provider="openai-codex")
+        assert state is not None
+        assert state.provider == "openai-codex"
+        assert state.codex_primary is not None
+        assert state.codex_primary.used_percent == 42.0
+        assert state.codex_secondary is not None
+        assert state.codex_secondary.used_percent == 73.0
+        assert state.codex_plan_type == "pro"
+        assert state.codex_active_limit == "standard"
 
 
 class TestBucket:
@@ -182,6 +204,26 @@ class TestFormatting:
         state = RateLimitState()
         result = format_rate_limit_compact(state)
         assert "No rate limit data" in result
+
+    def test_format_codex_display_and_compact(self, monkeypatch):
+        fixed_now = 1_746_216_000.0
+        monkeypatch.setattr("agent.rate_limit_tracker.time.time", lambda: fixed_now)
+        state = RateLimitState(
+            codex_primary=CodexQuotaWindow(label="5h", used_percent=42.0, reset_seconds=300.0, captured_at=fixed_now),
+            codex_secondary=CodexQuotaWindow(label="wk", used_percent=73.0, reset_seconds=604_800.0, captured_at=fixed_now),
+            captured_at=fixed_now,
+            provider="openai-codex",
+        )
+
+        display = format_rate_limit_display(state)
+        compact = format_rate_limit_compact(state)
+        parts = build_status_bar_rate_limit_parts(state)
+
+        assert "5h" in display
+        assert "wk" in display
+        assert "May 2" in compact
+        assert "Fri May 9" in compact
+        assert [part.label for part in parts] == ["5h", "wk"]
 
 
 class TestAgentIntegration:

@@ -1339,6 +1339,20 @@ def _get_usage(agent) -> dict:
         "total": g("session_total_tokens"),
         "calls": g("session_api_calls"),
     }
+    try:
+        rl_state = agent.get_rate_limit_state()
+    except Exception:
+        rl_state = None
+    if rl_state and getattr(rl_state, "has_data", False):
+        try:
+            from agent.rate_limit_tracker import build_status_bar_rate_limit_parts
+
+            usage["rate_limit_parts"] = [
+                {"label": part.label, "text": part.text, "percent": float(part.percent)}
+                for part in build_status_bar_rate_limit_parts(rl_state)
+            ]
+        except Exception:
+            pass
     comp = getattr(agent, "context_compressor", None)
     if comp:
         ctx_used = getattr(comp, "last_prompt_tokens", 0) or usage["total"] or 0

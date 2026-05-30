@@ -216,6 +216,7 @@ export interface SessionUsageResponse {
   input?: number
   model?: string
   output?: number
+  rate_limit_parts?: { label: string; percent?: number; text: string }[]
   total?: number
 }
 
